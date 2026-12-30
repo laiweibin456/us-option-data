@@ -33,6 +33,26 @@ SESSION.headers.update({
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 })
 
+# Set to True once the site's TLS certificate is found to be invalid/expired,
+# so subsequent requests go straight to HTTP instead of retrying HTTPS.
+_USE_HTTP_FALLBACK = False
+
+
+def session_get(url, **kwargs):
+    """GET with automatic fallback to plain HTTP when HTTPS certificate verification fails."""
+    global _USE_HTTP_FALLBACK
+    if _USE_HTTP_FALLBACK and url.startswith("https://"):
+        url = "http://" + url[len("https://"):]
+    try:
+        return SESSION.get(url, **kwargs)
+    except requests.exceptions.SSLError:
+        if not url.startswith("https://"):
+            raise
+        _USE_HTTP_FALLBACK = True
+        fallback_url = "http://" + url[len("https://"):]
+        print(f"  TLS certificate error for {url}; retrying over HTTP...")
+        return SESSION.get(fallback_url, **kwargs)
+
 
 def strip_html(text):
     text = re.sub(r'<[^>]+>', '', text)
@@ -49,7 +69,7 @@ def extract_td_texts(tr_html):
 def get_available_dates():
     """Get list of available archive dates from main page."""
     print(f"[{datetime.now():%H:%M:%S}] Fetching available dates from main page...")
-    resp = SESSION.get(BASE_URL + "index.php", timeout=120)
+    resp = session_get(BASE_URL + "index.php", timeout=120)
     resp.raise_for_status()
     html = resp.text
 
@@ -70,13 +90,13 @@ def fetch_archive_summary(date_str):
         # Try archive page first
         url = BASE_URL + f"archive/{date_str}.html"
         print(f"[{datetime.now():%H:%M:%S}] Fetching archive {date_str}...")
-        resp = SESSION.get(url, timeout=120)
+        resp = session_get(url, timeout=120)
 
         if resp.status_code == 404:
             # Date not in archive, try main page (today's data)
             print(f"  {date_str} not in archive, trying main page...")
             url = BASE_URL + "index.php"
-            resp = SESSION.get(url, timeout=120)
+            resp = session_get(url, timeout=120)
 
         resp.raise_for_status()
         html = resp.text
@@ -129,7 +149,7 @@ def fetch_detail(code, date_str=None):
             url = BASE_URL + f"index.php?ucode={code}&date={date_str}"
         else:
             url = BASE_URL + f"index.php?ucode={code}"
-        resp = SESSION.get(url, timeout=120)
+        resp = session_get(url, timeout=120)
         resp.raise_for_status()
         html = resp.text
 
@@ -139,7 +159,7 @@ def fetch_detail(code, date_str=None):
         # the live page still has it.
         if header.get("underlyingPrice", 0) <= 0 and date_str == datetime.utcnow().strftime("%Y-%m-%d"):
             try:
-                live = SESSION.get(BASE_URL + f"index.php?ucode={code}", timeout=120)
+                live = session_get(BASE_URL + f"index.php?ucode={code}", timeout=120)
                 live.raise_for_status()
                 live_price = parse_header(live.text).get("underlyingPrice", 0)
                 if live_price > 0:

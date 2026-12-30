@@ -42,6 +42,26 @@ SESSION.headers.update({
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 })
 
+# Set to True once the site's TLS certificate is found to be invalid/expired,
+# so subsequent requests go straight to HTTP instead of retrying HTTPS.
+_USE_HTTP_FALLBACK = False
+
+
+def session_get(url, **kwargs):
+    """GET with automatic fallback to plain HTTP when HTTPS certificate verification fails."""
+    global _USE_HTTP_FALLBACK
+    if _USE_HTTP_FALLBACK and url.startswith("https://"):
+        url = "http://" + url[len("https://"):]
+    try:
+        return SESSION.get(url, **kwargs)
+    except requests.exceptions.SSLError:
+        if not url.startswith("https://"):
+            raise
+        _USE_HTTP_FALLBACK = True
+        fallback_url = "http://" + url[len("https://"):]
+        print(f"  TLS certificate error for {url}; retrying over HTTP...")
+        return SESSION.get(fallback_url, **kwargs)
+
 
 def detect_date_from_html(html):
     """Extract the data date from website's 'last updated' timestamp."""
@@ -72,7 +92,7 @@ def extract_td_texts(tr_html):
 def fetch_main():
     """Fetch main page and parse summary list + date list."""
     print(f"[{datetime.now():%H:%M:%S}] Fetching main page...")
-    resp = SESSION.get(BASE_URL + "index.php", timeout=120)
+    resp = session_get(BASE_URL + "index.php", timeout=120)
     resp.raise_for_status()
     html = resp.text
 
@@ -196,7 +216,7 @@ def fetch_detail(code, date_str=None):
             url = BASE_URL + f"index.php?ucode={code}&date={date_str}"
         else:
             url = BASE_URL + f"index.php?ucode={code}"
-        resp = SESSION.get(url, timeout=120)
+        resp = session_get(url, timeout=120)
         resp.raise_for_status()
         html = resp.text
 
@@ -207,7 +227,7 @@ def fetch_detail(code, date_str=None):
         # page has it, and it is valid only when we are fetching today's data.
         if header.get("underlyingPrice", 0) <= 0 and (date_str is None or date_str == TODAY):
             try:
-                live = SESSION.get(BASE_URL + f"index.php?ucode={code}", timeout=120)
+                live = session_get(BASE_URL + f"index.php?ucode={code}", timeout=120)
                 live.raise_for_status()
                 live_price = parse_header(live.text).get("underlyingPrice", 0)
                 if live_price > 0:
